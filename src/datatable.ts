@@ -63,31 +63,38 @@ export class DataTable {
       metrics.set(series.metric, series.unit)
     })
 
+    // Cache parsed Date instances across metrics sharing identical timestamps
+    const dateCache = new Map<string, Date>()
+
     // Process each time series into rows
     data.forEach((series) => {
       series.results.forEach((result) => {
-        result.data.forEach(([timestamp, value]) => {
-          const date = createNetworkDate(timestamp)
-          const dateKey = date.toISOString()
+        // Hoist invariant column suffix out of the per-interval hot loop
+        const colEntries = Object.entries(result.columns)
+        const colSuffix =
+          colEntries.length > 0
+            ? "_" + colEntries.map(([k, v]) => `${k}:${v}`).join("_")
+            : ""
 
-          // Create a unique key for the row
-          const rowKey = [
-            dateKey,
-            ...Object.entries(result.columns).map(([k, v]) => `${k}:${v}`),
-          ].join("_")
+        result.data.forEach(([timestamp, value]) => {
+          let date = dateCache.get(timestamp)
+          if (!date) {
+            date = createNetworkDate(timestamp)
+            dateCache.set(timestamp, date)
+          }
+          const rowKey = date.toISOString() + colSuffix
 
           // Find or create row using rowsMap
-          let row = table.getRowByKey(rowKey)
-          if (!row) {
-            row = {
+          const existing = table.getRowByKey(rowKey)
+          if (!existing) {
+            table.setRowByKey(rowKey, {
               interval: date,
               ...result.columns,
               [series.metric]: value,
-            }
+            })
           } else {
-            row[series.metric] = value
+            existing[series.metric] = value
           }
-          table.setRowByKey(rowKey, row)
         })
       })
     })
